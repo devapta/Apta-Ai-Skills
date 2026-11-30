@@ -14,6 +14,19 @@ plugins/my-skill/skills/my-skill/
 └── antigravity/        # optional: terse rule files for Antigravity
 ```
 
+## Adding a skill
+
+```bash
+scripts/new-skill.sh my-skill "One line — what this does and when to use it." [--antigravity]
+```
+
+It creates the plugin folder, `plugin.json`, a `SKILL.md` stub (plus an
+`antigravity/my-skill-rules.md` stub with `--antigravity`), the `skills/my-skill`
+symlink, the `marketplace.json` entry and the README row, then runs the validator.
+Claude Code users working in this repo also get the `apta-skill-authoring` skill
+(`.claude/skills/`), which walks through writing the skill and editing one later.
+It is marked internal, so installs never ship it.
+
 ## SKILL.md format
 
 ```markdown
@@ -77,11 +90,15 @@ Use a throwaway `CLAUDE_CONFIG_DIR` / `CODEX_HOME` to keep your own setup untouc
 ## Before you commit
 
 ```bash
-scripts/validate-skills.sh   # the exact checks CI runs on every PR
-scripts/selftest.sh          # end-to-end installer test in a throwaway project
+scripts/validate-skills.sh       # the exact checks CI runs on every PR
+scripts/test-validate-skills.sh  # tests new-skill.sh and the validator (needs jq)
+scripts/selftest.sh              # end-to-end installer test in a throwaway project
 ```
 
 CI (`.github/workflows/validate.yml`) asserts per skill: `SKILL.md` exists with
-non-empty `name` and `description` frontmatter, every relative `.md` reference in
-`SKILL.md` resolves to a file inside the skill, and every `antigravity/*.md` is
-under the size cap.
+non-empty `name` and `description` frontmatter and that name matches the folder,
+every relative `.md` reference in `SKILL.md` resolves to a file inside the skill,
+and every `antigravity/*.md` is under the size cap. Per plugin it asserts the
+registration: `plugin.json` names the plugin, `skills/<name>` is a symlink into it,
+`marketplace.json` and the README skills table list it, and every antigravity rule
+file starts with `<name>-`.

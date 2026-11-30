@@ -10,3 +10,5 @@ jobs:
       - uses: actions/checkout@v4
       - name: Validate skills
         run: bash scripts/validate-skills.sh
+      - name: Test new-skill.sh and the validator
+        run: bash scripts/test-validate-skills.sh

@@ -1,0 +1,203 @@
+name: Build Desktop
+
+# Runs the same release scripts used locally: build.ps1 (Windows installer) and build-ubuntu.sh (Linux archive).
+# The .env that gets bundled into the app is fetched from our self-hosted Infisical (Universal Auth) just before each build.
+# Repository secrets: INFISICAL_CLIENT_ID and INFISICAL_CLIENT_SECRET (machine identity). Repository variable: INFISICAL_PROJECT_SLUG.
+# The app version comes from pubspec.yaml; the optional `version` input overrides it for this run only (nothing is committed).
+# With `release` ticked, both files are also published as a GitHub Release tagged v<version> (v<version>-<env>, a pre-release, for any env other than prod).
+
+on:
+  workflow_dispatch:
+    inputs:
+      infisical_env:
+        required: true
+        default: 'prod'
+        type: string
+      # x.y.z, empty = use the version in pubspec.yaml.
+      version:
+        required: false
+        default: ''
+        type: string
+      # Publish the installer and the archive as a GitHub Release. The run fails if that tag already exists.
+      release:
+        required: false
+        default: false
+        type: boolean
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build-desktop-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  windows:
+    name: Build Windows installer (build.ps1)
+    runs-on: windows-latest
+    timeout-minutes: 45
+    outputs:
+      version: ${{ steps.ver.outputs.version }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      # build.ps1 calls `fvm flutter ...` and expects FVM on PATH.
+      - name: Install FVM
+        run: |
+          choco install fvm -y --no-progress
+          fvm --version
+
+      # build.ps1 expects ISCC.exe at this exact path.
+      - name: Ensure Inno Setup 6 is installed
+        run: |
+          $iscc = 'C:\Program Files (x86)\Inno Setup 6\ISCC.exe'
+          if (-not (Test-Path $iscc)) {
+            choco install innosetup -y --no-progress
+          }
+          if (-not (Test-Path $iscc)) { throw "ISCC.exe not found at $iscc" }
+
+      # Writes <workspace>/.env, the file build.ps1 and the app bundle expect.
+      - name: Fetch .env from Infisical
+        uses: Infisical/secrets-action@v1.0.18
+        with:
+          method: universal
+          domain: https://infisical.apta.works
+          client-id: ${{ secrets.INFISICAL_CLIENT_ID }}
+          client-secret: ${{ secrets.INFISICAL_CLIENT_SECRET }}
+          project-slug: ${{ vars.INFISICAL_PROJECT_SLUG }}
+          env-slug: ${{ inputs.infisical_env }}
+          export-type: file
+          file-output-path: /.env
+
+      # Edits only this runner's copy of pubspec.yaml. build.ps1 then reads the version from it and stamps installer.iss.
+      - name: Set app version from input
+        if: inputs.version != ''
+        env:
+          APP_VERSION: ${{ inputs.version }}
+        run: |
+          if ($env:APP_VERSION -notmatch '^\d+\.\d+\.\d+$') { throw "version must look like 1.2.3, got '$env:APP_VERSION'" }
+          $pubspec = Get-Content pubspec.yaml -Raw
+          $updated = [regex]::Replace($pubspec, '(?m)^version:[ \t]*.*', "version: $env:APP_VERSION")
+          [IO.File]::WriteAllText((Join-Path $PWD 'pubspec.yaml'), $updated)
+
+      # Same pattern build.ps1 uses to read the version.
+      - name: Read app version
+        id: ver
+        run: |
+          $m = [regex]::Match((Get-Content pubspec.yaml -Raw), '(?m)^version:\s*([0-9]+\.[0-9]+\.[0-9]+)')
+          if (-not $m.Success) { throw 'Could not read the version from pubspec.yaml' }
+          "version=$($m.Groups[1].Value)" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
+
+      - name: Install Flutter SDK from .fvmrc
+        run: fvm install
+
+      - name: Install dependencies
+        run: fvm flutter pub get --enforce-lockfile
+
+      - name: Build installer
+        run: .\build.ps1
+
+      - name: Upload Windows installer
+        uses: actions/upload-artifact@v4
+        with:
+          name: <app-slug>-v${{ steps.ver.outputs.version }}-windows-installer
+          path: build/installer_output/**/*.exe
+          compression-level: 0
+          retention-days: 7
+          if-no-files-found: error
+
+  linux:
+    name: Build Linux archive (build-ubuntu.sh)
+    runs-on: ubuntu-22.04
+    timeout-minutes: 45
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Fetch .env from Infisical
+        uses: Infisical/secrets-action@v1.0.18
+        with:
+          method: universal
+          domain: https://infisical.apta.works
+          client-id: ${{ secrets.INFISICAL_CLIENT_ID }}
+          client-secret: ${{ secrets.INFISICAL_CLIENT_SECRET }}
+          project-slug: ${{ vars.INFISICAL_PROJECT_SLUG }}
+          env-slug: ${{ inputs.infisical_env }}
+          export-type: file
+          file-output-path: /.env
+
+      # build-ubuntu.sh has no version option, so the Docker build picks the version up from this runner's pubspec.yaml.
+      - name: Set app version from input
+        if: inputs.version != ''
+        env:
+          APP_VERSION: ${{ inputs.version }}
+        run: |
+          [[ "$APP_VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "::error::version must look like 1.2.3, got '$APP_VERSION'"; exit 1; }
+          sed -i -E "s/^version:.*/version: ${APP_VERSION}/" pubspec.yaml
+
+      - name: Read app version
+        id: ver
+        run: |
+          version="$(sed -nE 's/^version:[[:space:]]*([0-9]+\.[0-9]+\.[0-9]+).*/\1/p' pubspec.yaml)"
+          [ -n "$version" ] || { echo "::error::Could not read the version from pubspec.yaml"; exit 1; }
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
+      # Needs docker buildx and jq, both preinstalled on the runner. Run through bash in case the script is committed without the executable bit.
+      - name: Build Linux archive in Docker
+        run: bash ./build-ubuntu.sh
+
+      # The script writes build/ubuntu/<app-slug>-linux-x64.tar.gz; rename it to match the Windows installer (<app-slug>-v<version>).
+      - name: Add the version to the archive name
+        id: archive
+        env:
+          VERSION: ${{ steps.ver.outputs.version }}
+        run: |
+          name="<app-slug>-v$VERSION-linux-x64"
+          mv build/ubuntu/<app-slug>-linux-x64.tar.gz "build/ubuntu/$name.tar.gz"
+          echo "name=$name" >> "$GITHUB_OUTPUT"
+
+      - name: Upload Linux archive
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ steps.archive.outputs.name }}
+          path: build/ubuntu/${{ steps.archive.outputs.name }}.tar.gz
+          compression-level: 0
+          retention-days: 7
+          if-no-files-found: error
+
+  release:
+    name: Publish GitHub Release
+    if: inputs.release
+    needs: [windows, linux]
+    runs-on: ubuntu-22.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - name: Download the installer and the archive
+        uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+
+      # Tags the commit this run built. Release notes list the pull requests merged since the previous release.
+      - name: Create release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          VERSION: ${{ needs.windows.outputs.version }}
+          INFISICAL_ENV: ${{ inputs.infisical_env }}
+        run: |
+          tag="v$VERSION"
+          flags=(--latest)
+          if [ "$INFISICAL_ENV" != 'prod' ]; then tag="$tag-$INFISICAL_ENV"; flags=(--prerelease --latest=false); fi
+          if gh release view "$tag" >/dev/null 2>&1; then
+            echo "::error::Release $tag already exists. Raise the version or delete that release first."
+            exit 1
+          fi
+          # The Windows artifact keeps build.ps1's v<version>/ folder, so collect the files wherever they sit.
+          mapfile -t files < <(find dist -type f \( -name '*.exe' -o -name '*.tar.gz' \))
+          [ "${#files[@]}" -eq 2 ] || { echo "::error::Expected the installer and the archive, found: ${files[*]}"; exit 1; }
+          ls -l "${files[@]}"
+          gh release create "$tag" "${files[@]}" --target "$GITHUB_SHA" --title "$tag" --generate-notes "${flags[@]}"

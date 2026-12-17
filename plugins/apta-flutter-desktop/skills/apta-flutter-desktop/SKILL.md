@@ -1,6 +1,6 @@
 ---
 name: apta-flutter-desktop
-description: Standard for building Apta Flutter Desktop apps (Linux & Windows). Use when starting a new Flutter desktop project, adding a feature/screen/service, wiring a REST API (Dio + get_it + Provider + forui), integrating hardware (serial port, NFC reader, camera) behind fake/real interfaces, discovering a LAN server over mDNS, or preparing Windows/Linux release builds and PR reviews.
+description: Standard for building Apta Flutter Desktop apps (Linux & Windows). Use when starting a new Flutter desktop project, adding a feature/screen/service, wiring a REST API (Dio + get_it + Provider + forui), integrating hardware (serial port, NFC reader, camera) behind fake/real interfaces, discovering a LAN server over mDNS, preparing Windows/Linux release builds, setting up the GitHub Actions build workflow that fetches .env from Infisical, or reviewing PRs.
 ---
 
 # Flutter Desktop App standard
@@ -180,9 +180,12 @@ Official procedures that do not conflict are fine to use: widget previews, fixin
 
 Details in `references/build-release.md`. In short: Windows through `build.ps1` + Inno Setup (templates in `assets/windows/`: `build.ps1`, `installer.iss`), Linux through Docker (Ubuntu 22.04, templates in `assets/linux/`: `Dockerfile.linux`, `build-ubuntu.sh`) using the Flutter version from `.fvmrc`.
 
+CI: a manual GitHub Actions workflow (template `assets/github/build-desktop.yml`) runs the same two scripts on GitHub-hosted runners, fetches the bundled `.env` from Infisical first, and can publish both files as a GitHub Release. To set it up, follow `references/ci-build.md` step by step: it starts with the login and Infisical checks the user must see first, and fills the repo secrets from Infisical without printing them.
+
 ## References
 
 - `references/architecture.md`: Model, Repository, ApiService, Provider, DI, and test templates.
 - `references/hardware-services.md`: device interfaces and fakes, serial worker, NFC over PC/SC, mDNS discovery.
 - `references/review-checklist.md`: PR review checklist (for the reviewer).
 - `references/build-release.md`: Windows and Linux builds, native dependencies, target machine setup.
+- `references/ci-build.md`: GitHub Actions build and release workflow, `.env` from Infisical, repo secrets setup.

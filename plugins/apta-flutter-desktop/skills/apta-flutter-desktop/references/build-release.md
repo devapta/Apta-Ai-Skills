@@ -64,6 +64,10 @@ Notes:
 - Do not run `docker build` by hand without `--build-arg FLUTTER_VERSION=... --build-arg APP_NAME=...`; use `build-ubuntu.sh`.
 - Local build without Docker: `fvm flutter build linux --release`, then archive `build/linux/x64/release/bundle` with `tar -C build/linux/x64/release -czf <app>-linux-x64.tar.gz bundle`.
 
+## CI build (GitHub Actions)
+
+`assets/github/build-desktop.yml` runs `build.ps1` on `windows-latest` and `build-ubuntu.sh` on `ubuntu-22.04`, writing `.env` from Infisical before each build, and can publish both files as a GitHub Release. Set up the two scripts above first and build once on each OS; the setup steps are in `ci-build.md`.
+
 ## Target Linux machine setup
 
 Things to install or configure on the destination machine, not in the build:

@@ -26,7 +26,7 @@
     {
       "name": "apta-flutter-desktop",
       "source": "./plugins/apta-flutter-desktop",
-      "description": "Standard for building Apta Flutter Desktop apps (Linux & Windows).",
+      "description": "Standard for building Apta Flutter Desktop apps (Linux & Windows), including the GitHub Actions build with .env from Infisical.",
       "category": "development"
     },
     {
